@@ -1,4 +1,3 @@
-
 const express = require("express");
 
 const {
@@ -8,14 +7,16 @@ const {
 } = require("../controllers/auth.controller");
 
 const verifyToken = require("../middleware/auth.middleware");
+const {
+    signupLimiter,
+    loginLimiter,
+    changePasswordLimiter
+} = require("../middleware/rateLimit.middleware");
 
 const router = express.Router();
 
-router.post("/signup", signup);
-
-router.post("/login", login);
-
-router.put("/change-password", verifyToken, changePassword);
+router.post("/signup", signupLimiter, signup);
+router.post("/login", loginLimiter, login);
+router.put("/change-password", verifyToken, changePasswordLimiter, changePassword);
 
 module.exports = router;
-

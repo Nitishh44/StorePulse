@@ -1,224 +1,57 @@
-# StorePulse – Store Rating Platform
+# StorePulse
 
-A full-stack store rating application with role-based access for System Administrators, Normal Users, and Store Owners.
+A role-based full-stack store rating platform built with React, Express 5, and MySQL (TiDB Cloud compatible). Administrators manage users and stores, normal users discover and rate stores on a 1–5 scale, and store owners track ratings and recent reviewers.
 
-## Features
-
-### System Administrator
-
-* Dashboard with total users, stores, and ratings.
-* Create users and stores, and review user roles and store ratings.
-* Search, filter, sort listings, and view user details.
-
-### Normal User
-
-* Sign up and log in.
-* Browse and search stores.
-* Submit and update store ratings.
-* View average ratings and personal ratings.
-* Change password.
-
-### Store Owner
-
-* View store rating statistics.
-* View users who rated their store.
-* View average store rating.
-* Change password.
+- **Repository:** https://github.com/Nitishh44/StorePulse
+- **Live Demo:** https://roxiler-fsdi-frontend.vercel.app *(update this URL if you renamed the Vercel project)*
 
 ## Tech Stack
 
-* Frontend: React, Vite, CSS
-* Backend: Node.js, Express.js
-* Database: MySQL
-* Authentication: JWT
-* Password Hashing: bcryptjs
+- **Frontend:** React 19, Vite, Axios
+- **Backend:** Node.js, Express 5, `jsonwebtoken` (JWT), `bcryptjs`, `express-rate-limit`, `cors`
+- **Database:** MySQL 8 / TiDB Cloud (`mysql2/promise` with optional TLS 1.2 via `DB_SSL=true`)
+- **Testing & Linting:** Node.js Test Runner (`node --test`), ESLint
 
-## Project Structure
+## Key Features
 
-```text
-Roxiler-FSDI/
-├── backend/
-│   ├── database/
-│   │   └── schema.sql
-│   ├── src/
-│   │   └── scripts/
-│   │       └── create-admin.js
-│   ├── test/
-│   ├── package.json
-│   └── .env
-├── frontend/
-│   ├── src/
-│   └── package.json
-└── README.md
-```
+- **Role-Based Access Control (RBAC):** JWT-authenticated endpoints protected by role middleware for `ADMIN`, `USER`, and `STORE_OWNER`.
+- **Server-Side Search, Sorting, Filtering & Pagination:**
+  - Admin user and store tables support debounced search, role filtering (users), allowlisted column sorting (`Object.hasOwn`), and paginated API responses (`limit` capped at 100).
+  - User store exploration supports search by name or address, server-side sorting (`name`, `averageRating`, `totalRatings`, `id`), and pagination.
+- **Auth Rate Limiting:** Dedicated `express-rate-limit` limiters (15-minute window, Draft-8 standard headers) on `/api/auth/signup` (10 req), `/api/auth/login` (15 req), and `/api/auth/change-password` (10 req). *Note: Default in-memory storage is per-instance on serverless deployments; use an external store such as Redis for distributed rate limiting.*
+- **Relational Data Integrity:** InnoDB schema (`backend/database/schema.sql`) with foreign keys (`ON DELETE RESTRICT` for store owners, `ON DELETE CASCADE` for ratings), `CHECK` constraints (name length 20–60, address length up to 400, rating 1–5), composite indexes, and `UNIQUE (user_id, store_id)` enforcing one rating per user per store.
+- **Atomic Rating Upserts & Aggregations:** Ratings use `INSERT ... ON DUPLICATE KEY UPDATE`, and average ratings/counts are computed with SQL `JOIN` + `GROUP BY` queries.
+- **Hardened Configuration:** `FRONTEND_URL` CORS allowlist, startup validation for `JWT_SECRET`, `trust proxy` set to `1`, parameterized SQL queries, `ER_DUP_ENTRY` mapped to `409 Conflict`, and centralized error handling.
 
-## Installation
+## API Overview
 
-### 1. Clone the repository
+| Method | Endpoint | Access | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | Public | API status check |
+| `POST` | `/api/auth/signup` | Public (rate-limited) | Register a `USER` account |
+| `POST` | `/api/auth/login` | Public (rate-limited) | Authenticate and issue JWT |
+| `PUT` | `/api/auth/change-password` | Authenticated (rate-limited) | Update current user's password |
+| `GET` | `/api/users` | `ADMIN` | List users (`search`, `role`, `sortBy`, `sortOrder`, `page`, `limit`) |
+| `GET` | `/api/users/dashboard/stats` | `ADMIN` | Aggregate platform counts |
+| `GET` | `/api/users/:id` | `ADMIN` | Fetch user details and owned store ratings |
+| `POST` | `/api/users` | `ADMIN` | Create user with assigned role |
+| `POST` | `/api/stores` | `ADMIN` | Create a store linked to a `STORE_OWNER` |
+| `GET` | `/api/stores` | `ADMIN` | List stores (`search`, `sortBy`, `sortOrder`, `page`, `limit`) |
+| `GET` | `/api/stores/user` | `USER` | Explore stores with `myRating` (`search`, `sortBy`, `sortOrder`, `page`, `limit`) |
+| `GET` | `/api/stores/owner/dashboard` | `STORE_OWNER` | View owned store metrics and recent raters |
+| `POST` | `/api/ratings` | `USER` | Create or update a 1–5 store rating |
 
-```bash
-git clone https://github.com/Nitishh44/Roxiler-FSDI.git
-cd Roxiler-FSDI
-```
+## Environment Variables
 
-### 2. Backend setup
-
-```bash
-cd backend
-npm install
-```
-
-Create a `.env` file inside the backend folder:
+**Backend (`backend/.env`):**
 
 ```env
 PORT=5000
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=your_mysql_password
+DB_HOST=your-db-host
+DB_PORT=4000
+DB_USER=your-db-user
+DB_PASSWORD=your-db-password
 DB_NAME=roxiler_db
-DB_PORT=3306
-JWT_SECRET=your_secure_secret
-```
-
-Create the database and all required tables from the provided schema:
-
-```bash
-mysql -u root -p < database/schema.sql
-```
-
-In Windows PowerShell, use:
-
-```powershell
-cmd /c "mysql -u root -p < database\schema.sql"
-```
-
-The schema uses InnoDB foreign keys, unique email addresses, one rating per
-user/store pair, and database-level checks for name, address, and rating
-limits. Use MySQL 8.0.16 or newer so CHECK constraints are enforced.
-
-Start backend:
-
-```bash
-npm run dev
-```
-
-Backend runs at `http://localhost:5000`.
-
-### 2a. Create the first administrator
-
-Normal users can self-register, but administrator accounts must be created
-from a trusted environment. Add these variables to the backend `.env` file
-(do not commit the password), then run the bootstrap script from `backend/`:
-
-```env
-ADMIN_NAME=Platform Administrator Account
-ADMIN_EMAIL=admin@example.com
-ADMIN_ADDRESS=Platform operations
-ADMIN_PASSWORD=REPLACE_WITH_A_UNIQUE_PASSWORD
-```
-
-Replace the example email and password with values for your own local setup.
-
-```bash
-npm run seed:admin
-```
-
-The script validates the assessment password/name rules and stores only a
-bcrypt hash. It will not overwrite an existing account.
-
-### 3. Frontend setup
-
-Open a new terminal:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open the local URL shown by Vite.
-
-For deployments where the API is not at `http://localhost:5000/api`, set
-`VITE_API_BASE_URL` to the deployed API's `/api` URL before building.
-
-## Free deployment (Vercel + TiDB Cloud Starter)
-
-This setup hosts the Vite frontend and Express API as two Vercel projects and
-uses TiDB Cloud Starter as a MySQL-compatible database. Free-tier quotas and
-provider terms can change; check the provider dashboards before deploying.
-
-1. Create a TiDB Cloud Starter cluster and copy its connection details. In the
-   cluster SQL editor, run `backend/database/schema.sql` to create the
-   application database and tables.
-2. Import this GitHub repository into Vercel twice:
-   - **API project:** set Root Directory to `backend`. Vercel detects the
-     exported Express app in `backend/index.js`.
-   - **Frontend project:** set Root Directory to `frontend`, Framework Preset
-     to Vite, and Output Directory to `dist`.
-3. Add these environment variables to the API project using the TiDB
-   connection details:
-
-   ```env
-   DB_HOST=<TiDB host>
-   DB_USER=<TiDB user>
-   DB_PASSWORD=<TiDB password>
-   DB_NAME=roxiler_db
-   DB_PORT=4000
-   DB_SSL=true
-   JWT_SECRET=<a long, random secret>
-   ```
-
-   Keep `DB_SSL=true` for TiDB's TLS connection. Set `DB_NAME` to the database
-   created by the schema. Do not add database or JWT credentials to Git.
-4. Deploy the API and copy its Vercel URL. In the frontend project's
-   environment variables, set
-   `VITE_API_BASE_URL=https://<your-api-project>.vercel.app/api`, then deploy
-   or redeploy the frontend.
-5. Confirm the API responds at `https://<your-api-project>.vercel.app/` and
-   load the frontend deployment. Create the first administrator from a
-   trusted environment with the backend's `seed:admin` script and the
-   `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_ADDRESS`, and `ADMIN_PASSWORD`
-   environment variables; never expose these credentials in the frontend.
-
-## Production Build
-
-```bash
-cd frontend
-npm run build
-```
-
-## Checks
-
-Run the frontend lint and unit tests from `frontend/`:
-
-```bash
-npm run lint
-npm test
-```
-
-Run backend tests from `backend/`:
-
-```bash
-npm test
-```
-
-## Validation
-
-* User and store name: 20–60 characters
-* Address: Maximum 400 characters
-* Password: 8–16 characters, including an uppercase letter and special character
-* Email: Valid email format
-* Store rating: Integer from 1 to 5; each user may keep one rating per store and update it later
-
-## Assessment roles
-
-* **System Administrator:** Manage users and stores, review platform totals, and inspect user/store details.
-* **Normal User:** Create an account, find stores, and submit or update ratings.
-* **Store Owner:** Review the average rating and customer ratings for owned stores.
-
-All roles use the same sign-in page; access to protected actions is enforced by
-the API according to the authenticated user's role.
-
-## Repository
-
-https://github.com/Nitishh44/Roxiler-FSDI
+DB_SSL=true
+JWT_SECRET=your-long-random-secret
+FRONTEND_URL=http://localhost:5173

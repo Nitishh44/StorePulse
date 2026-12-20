@@ -1,19 +1,96 @@
 const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
 
-// Get all users (Admin)
+const ALLOWED_ROLES = ["ADMIN", "USER", "STORE_OWNER"];
+const USER_SORT_COLUMNS = {
+    id: "id",
+    name: "name",
+    email: "email",
+    address: "address",
+    role: "role",
+    created_at: "created_at"
+};
+
+function parsePagination(query) {
+    const rawPage = Number.parseInt(query.page, 10);
+    const rawLimit = Number.parseInt(query.limit, 10);
+    const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const limit =
+        Number.isInteger(rawLimit) && rawLimit > 0
+            ? Math.min(rawLimit, 100)
+            : 20;
+
+    return { page, limit, offset: (page - 1) * limit };
+}
+
+// Get all users (Admin) with server-side search, role filter, sorting, and pagination
 const getAllUsers = async (req, res) => {
     try {
+        const search =
+            typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const roleFilter =
+            typeof req.query.role === "string"
+                ? req.query.role.trim().toUpperCase()
+                : "";
+        const rawSortBy =
+            typeof req.query.sortBy === "string" ? req.query.sortBy.trim() : "";
+        const sortColumn = Object.hasOwn(USER_SORT_COLUMNS, rawSortBy)
+            ? USER_SORT_COLUMNS[rawSortBy]
+            : "id";
+        const sortOrder =
+            String(req.query.sortOrder || "").toLowerCase() === "asc"
+                ? "ASC"
+                : "DESC";
+        const orderByClause =
+            sortColumn === "id"
+                ? `id ${sortOrder}`
+                : `${sortColumn} ${sortOrder}, id DESC`;
+
+        const { page, limit, offset } = parsePagination(req.query);
+
+        const conditions = [];
+        const params = [];
+
+        if (search) {
+            const pattern = `%${search}%`;
+            conditions.push("(name LIKE ? OR email LIKE ? OR address LIKE ?)");
+            params.push(pattern, pattern, pattern);
+        }
+
+        if (ALLOWED_ROLES.includes(roleFilter)) {
+            conditions.push("role = ?");
+            params.push(roleFilter);
+        }
+
+        const whereClause =
+            conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+        const [countRows] = await pool.query(
+            `SELECT COUNT(*) AS total FROM users ${whereClause}`,
+            params
+        );
+        const total = Number(countRows[0].total);
+
         const [users] = await pool.query(
             `SELECT id, name, email, address, role, created_at
              FROM users
-             ORDER BY id DESC`
+             ${whereClause}
+             ORDER BY ${orderByClause}
+             LIMIT ? OFFSET ?`,
+            [...params, limit, offset]
         );
 
         res.status(200).json({
             success: true,
             count: users.length,
-            users
+            total,
+            users,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
         });
     } catch (error) {
         console.error("GET USERS ERROR:", error.message);
@@ -27,11 +104,19 @@ const getAllUsers = async (req, res) => {
 
 const getUserDetails = async (req, res) => {
     try {
+        const userId = Number(req.params.id);
+        if (!Number.isSafeInteger(userId) || userId < 1) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid user ID is required"
+            });
+        }
+
         const [users] = await pool.query(
             `SELECT id, name, email, address, role, created_at
              FROM users
              WHERE id = ?`,
-            [req.params.id]
+            [userId]
         );
 
         if (users.length === 0) {
@@ -88,6 +173,7 @@ const createUser = async (req, res) => {
             typeof role !== "string" ||
             !name.trim() ||
             !email.trim() ||
+            !address.trim() ||
             !password
         ) {
             return res.status(400).json({
@@ -96,14 +182,18 @@ const createUser = async (req, res) => {
             });
         }
 
-        if (name.trim().length < 20 || name.trim().length > 60) {
+        const cleanName = name.trim();
+        const cleanEmail = email.trim().toLowerCase();
+        const cleanAddress = address.trim();
+
+        if (cleanName.length < 20 || cleanName.length > 60) {
             return res.status(400).json({
                 success: false,
                 message: "Name must be between 20 and 60 characters"
             });
         }
 
-        if (address.trim().length > 400) {
+        if (cleanAddress.length > 400) {
             return res.status(400).json({
                 success: false,
                 message: "Address must not exceed 400 characters"
@@ -112,7 +202,7 @@ const createUser = async (req, res) => {
 
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-        if (!emailRegex.test(email)) {
+        if (!emailRegex.test(cleanEmail)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid email address"
@@ -128,9 +218,7 @@ const createUser = async (req, res) => {
             });
         }
 
-        const allowedRoles = ["ADMIN", "USER", "STORE_OWNER"];
-
-        if (!allowedRoles.includes(role)) {
+        if (!ALLOWED_ROLES.includes(role)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid role"
@@ -139,7 +227,7 @@ const createUser = async (req, res) => {
 
         const [existingUser] = await pool.query(
             "SELECT id FROM users WHERE email = ?",
-            [email]
+            [cleanEmail]
         );
 
         if (existingUser.length > 0) {
@@ -154,7 +242,7 @@ const createUser = async (req, res) => {
         const [result] = await pool.query(
             `INSERT INTO users (name, email, address, password, role)
              VALUES (?, ?, ?, ?, ?)`,
-            [name.trim(), email.trim().toLowerCase(), address.trim(), hashedPassword, role]
+            [cleanName, cleanEmail, cleanAddress, hashedPassword, role]
         );
 
         res.status(201).json({
@@ -162,8 +250,14 @@ const createUser = async (req, res) => {
             message: "User created successfully",
             userId: result.insertId
         });
-
     } catch (error) {
+        if (error.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                success: false,
+                message: "Email already registered"
+            });
+        }
+
         console.error("CREATE USER ERROR:", error.message);
 
         res.status(500).json({
@@ -179,9 +273,9 @@ const getDashboardStats = async (req, res) => {
         const [userStats] = await pool.query(
             `SELECT
                 COUNT(*) AS totalUsers,
-                SUM(role = 'USER') AS totalNormalUsers,
-                SUM(role = 'STORE_OWNER') AS totalStoreOwners,
-                SUM(role = 'ADMIN') AS totalAdmins
+                COALESCE(SUM(role = 'USER'), 0) AS totalNormalUsers,
+                COALESCE(SUM(role = 'STORE_OWNER'), 0) AS totalStoreOwners,
+                COALESCE(SUM(role = 'ADMIN'), 0) AS totalAdmins
              FROM users`
         );
 
@@ -196,12 +290,14 @@ const getDashboardStats = async (req, res) => {
         res.status(200).json({
             success: true,
             stats: {
-                ...userStats[0],
-                ...storeStats[0],
-                ...ratingStats[0]
+                totalUsers: Number(userStats[0].totalUsers),
+                totalNormalUsers: Number(userStats[0].totalNormalUsers),
+                totalStoreOwners: Number(userStats[0].totalStoreOwners),
+                totalAdmins: Number(userStats[0].totalAdmins),
+                totalStores: Number(storeStats[0].totalStores),
+                totalRatings: Number(ratingStats[0].totalRatings)
             }
         });
-
     } catch (error) {
         console.error("DASHBOARD STATS ERROR:", error.message);
 

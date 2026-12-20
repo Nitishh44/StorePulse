@@ -29,6 +29,14 @@ const signup = async (req, res) => {
         const cleanEmail = email.trim().toLowerCase();
         const cleanAddress = address.trim();
 
+        // Naya add #1: sirf spaces wala address rokne ke liye
+        if (!cleanAddress) {
+            return res.status(400).json({
+                success: false,
+                message: "Address is required"
+            });
+        }
+
         if (cleanName.length < 20 || cleanName.length > 60) {
             return res.status(400).json({
                 success: false,
@@ -88,6 +96,14 @@ const signup = async (req, res) => {
         });
 
     } catch (error) {
+        // Naya add #2: catch (error) ke turant andar
+        if (error.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                success: false,
+                message: "Email already registered"
+            });
+        }
+
         console.error("Signup error:", error);
         return res.status(500).json({
             success: false,

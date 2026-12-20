@@ -6,6 +6,9 @@ const pool = require("../src/config/db");
 const { signup, login } = require("../src/controllers/auth.controller");
 const { submitRating } = require("../src/controllers/rating.controller");
 
+const { getAllUsers, getUserDetails, createUser } = require("../src/controllers/user.controller");
+const { getAllStores } = require("../src/controllers/store.controller");
+
 function responseRecorder() {
     return {
         statusCode: 200,
@@ -156,3 +159,103 @@ test("valid rating saves with an atomic insert-or-update", async () => {
         pool.execute = originalExecute;
     }
 });
+
+// File ke end mein append karo:
+test("getAllUsers ignores unsafe sortBy and applies parameterized search, role, and pagination", async () => {
+    const originalQuery = pool.query;
+    const calls = [];
+
+    try {
+        pool.query = async (sql, values) => {
+            calls.push({ sql, values });
+            if (sql.includes("COUNT(*)")) {
+                return [[{ total: 1 }]];
+            }
+            return [[{ id: 5, name: "Example Store Owner Name", role: "STORE_OWNER" }]];
+        };
+
+        const res = responseRecorder();
+        await getAllUsers({
+            query: {
+                search: "owner",
+                role: "STORE_OWNER",
+                sortBy: "name; DROP TABLE users;--",
+                sortOrder: "asc",
+                page: "2",
+                limit: "10"
+            }
+        }, res);
+
+        assert.equal(res.statusCode, 200);
+        assert.match(calls[1].sql, /ORDER BY id ASC/);
+        assert.doesNotMatch(calls[1].sql, /DROP TABLE/);
+        assert.match(calls[1].sql, /LIMIT \? OFFSET \?/);
+        assert.deepEqual(calls[1].values, ["%owner%", "%owner%", "%owner%", "STORE_OWNER", 10, 10]);
+        assert.deepEqual(res.body.pagination, {
+            page: 2,
+            limit: 10,
+            total: 1,
+            totalPages: 1
+        });
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
+test("getAllStores uses allowlisted sort column and clamps pagination limit", async () => {
+    const originalQuery = pool.query;
+    const calls = [];
+
+    try {
+        pool.query = async (sql, values) => {
+            calls.push({ sql, values });
+            if (sql.includes("COUNT(*)")) {
+                return [[{ total: 0 }]];
+            }
+            return [[]];
+        };
+
+        const res = responseRecorder();
+        await getAllStores({
+            query: {
+                search: "coffee",
+                sortBy: "average_rating",
+                sortOrder: "asc",
+                limit: "999"
+            }
+        }, res);
+
+        assert.equal(res.statusCode, 200);
+        assert.match(calls[1].sql, /ORDER BY average_rating ASC, s\.id DESC/);
+        assert.deepEqual(calls[1].values, ["%coffee%", "%coffee%", "%coffee%", "%coffee%", 100, 0]);
+        assert.equal(res.body.pagination.limit, 100);
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
+test("getUserDetails rejects non-numeric IDs", async () => {
+    const res = responseRecorder();
+    await getUserDetails({ params: { id: "abc" } }, res);
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.message, "Valid user ID is required");
+});
+
+test("createUser rejects whitespace-only address", async () => {
+    const res = responseRecorder();
+    await createUser({
+        body: {
+            name: "Assessment Candidate Full Name",
+            email: "candidate@example.com",
+            address: "    ",
+            password: "Strong-Pass1",
+            role: "USER"
+        }
+    }, res);
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.message, "All fields are required");
+});
+
+

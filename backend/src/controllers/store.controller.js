@@ -1,5 +1,35 @@
-
 const pool = require("../config/db");
+
+const ADMIN_STORE_SORT_COLUMNS = {
+    id: "s.id",
+    name: "s.name",
+    email: "s.email",
+    address: "s.address",
+    owner_name: "u.name",
+    average_rating: "average_rating",
+    total_ratings: "total_ratings",
+    created_at: "s.created_at"
+};
+
+const USER_STORE_SORT_COLUMNS = {
+    id: "s.id",
+    name: "s.name",
+    address: "s.address",
+    averageRating: "averageRating",
+    totalRatings: "totalRatings"
+};
+
+function parsePagination(query) {
+    const rawPage = Number.parseInt(query.page, 10);
+    const rawLimit = Number.parseInt(query.limit, 10);
+    const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const limit =
+        Number.isInteger(rawLimit) && rawLimit > 0
+            ? Math.min(rawLimit, 100)
+            : 20;
+
+    return { page, limit, offset: (page - 1) * limit };
+}
 
 // Create Store (Admin)
 const createStore = async (req, res) => {
@@ -93,8 +123,14 @@ const createStore = async (req, res) => {
             message: "Store created successfully",
             storeId: result.insertId
         });
-
     } catch (error) {
+        if (error.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                success: false,
+                message: "Store email already registered"
+            });
+        }
+
         console.error("CREATE STORE ERROR:", error.message);
 
         res.status(500).json({
@@ -104,10 +140,50 @@ const createStore = async (req, res) => {
     }
 };
 
-
-// Get All Stores (Admin)
+// Get All Stores (Admin) with server-side search, sorting, and pagination
 const getAllStores = async (req, res) => {
     try {
+        const search =
+            typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const rawSortBy =
+            typeof req.query.sortBy === "string" ? req.query.sortBy.trim() : "";
+        const sortColumn = Object.hasOwn(ADMIN_STORE_SORT_COLUMNS, rawSortBy)
+            ? ADMIN_STORE_SORT_COLUMNS[rawSortBy]
+            : "s.id";
+        const sortOrder =
+            String(req.query.sortOrder || "").toLowerCase() === "asc"
+                ? "ASC"
+                : "DESC";
+        const orderByClause =
+            sortColumn === "s.id"
+                ? `s.id ${sortOrder}`
+                : `${sortColumn} ${sortOrder}, s.id DESC`;
+
+        const { page, limit, offset } = parsePagination(req.query);
+
+        const conditions = [];
+        const params = [];
+
+        if (search) {
+            const pattern = `%${search}%`;
+            conditions.push(
+                "(s.name LIKE ? OR s.email LIKE ? OR s.address LIKE ? OR u.name LIKE ?)"
+            );
+            params.push(pattern, pattern, pattern, pattern);
+        }
+
+        const whereClause =
+            conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+        const [countRows] = await pool.query(
+            `SELECT COUNT(*) AS total
+             FROM stores s
+             JOIN users u ON s.owner_id = u.id
+             ${whereClause}`,
+            params
+        );
+        const total = Number(countRows[0].total);
+
         const [stores] = await pool.query(
             `SELECT
                 s.id,
@@ -123,18 +199,27 @@ const getAllStores = async (req, res) => {
              FROM stores s
              JOIN users u ON s.owner_id = u.id
              LEFT JOIN ratings r ON s.id = r.store_id
+             ${whereClause}
              GROUP BY
                 s.id, s.name, s.email, s.address,
                 s.owner_id, u.name, u.email, s.created_at
-             ORDER BY s.id DESC`
+             ORDER BY ${orderByClause}
+             LIMIT ? OFFSET ?`,
+            [...params, limit, offset]
         );
 
         res.status(200).json({
             success: true,
             count: stores.length,
-            stores
+            total,
+            stores,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
         });
-
     } catch (error) {
         console.error("GET STORES ERROR:", error.message);
 
@@ -145,11 +230,45 @@ const getAllStores = async (req, res) => {
     }
 };
 
-
-// Get Stores for Normal User
+// Get Stores for Normal User with server-side search, sorting, and pagination
 const getUserStores = async (req, res) => {
     try {
         const userId = req.user.id;
+        const search =
+            typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const rawSortBy =
+            typeof req.query.sortBy === "string" ? req.query.sortBy.trim() : "";
+        const sortColumn = Object.hasOwn(USER_STORE_SORT_COLUMNS, rawSortBy)
+            ? USER_STORE_SORT_COLUMNS[rawSortBy]
+            : "s.id";
+        const sortOrder =
+            String(req.query.sortOrder || "").toLowerCase() === "asc"
+                ? "ASC"
+                : "DESC";
+        const orderByClause =
+            sortColumn === "s.id"
+                ? `s.id ${sortOrder}`
+                : `${sortColumn} ${sortOrder}, s.id DESC`;
+
+        const { page, limit, offset } = parsePagination(req.query);
+
+        const conditions = [];
+        const params = [];
+
+        if (search) {
+            const pattern = `%${search}%`;
+            conditions.push("(s.name LIKE ? OR s.address LIKE ?)");
+            params.push(pattern, pattern);
+        }
+
+        const whereClause =
+            conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+        const [countRows] = await pool.query(
+            `SELECT COUNT(*) AS total FROM stores s ${whereClause}`,
+            params
+        );
+        const total = Number(countRows[0].total);
 
         const [stores] = await pool.query(
             `SELECT
@@ -165,17 +284,25 @@ const getUserStores = async (req, res) => {
                 END) AS myRating
              FROM stores s
              LEFT JOIN ratings r ON s.id = r.store_id
+             ${whereClause}
              GROUP BY s.id, s.name, s.email, s.address
-             ORDER BY s.id DESC`,
-            [userId]
+             ORDER BY ${orderByClause}
+             LIMIT ? OFFSET ?`,
+            [userId, ...params, limit, offset]
         );
 
         res.status(200).json({
             success: true,
             count: stores.length,
-            stores
+            total,
+            stores,
+            pagination: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit)
+            }
         });
-
     } catch (error) {
         console.error("GET USER STORES ERROR:", error.message);
 
@@ -185,7 +312,6 @@ const getUserStores = async (req, res) => {
         });
     }
 };
-
 
 // Store Owner Dashboard
 const getOwnerDashboard = async (req, res) => {
@@ -229,7 +355,6 @@ const getOwnerDashboard = async (req, res) => {
             stores,
             raters
         });
-
     } catch (error) {
         console.error("OWNER DASHBOARD ERROR:", error.message);
 
@@ -239,7 +364,6 @@ const getOwnerDashboard = async (req, res) => {
         });
     }
 };
-
 
 module.exports = {
     createStore,

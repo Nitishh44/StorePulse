@@ -1,3 +1,5 @@
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 
@@ -6,35 +8,64 @@ const authorizeRoles = require("./middleware/role.middleware");
 const authRoutes = require("./routes/auth.routes");
 const userRoutes = require("./routes/user.routes");
 const storeRoutes = require("./routes/store.routes");
+const ratingRoutes = require("./routes/rating.routes");
 
-console.log("AUTH ROUTES LOADED");
-console.log("APP FILE LOADED:", __filename);
+if (!process.env.JWT_SECRET) {
+    throw new Error("Missing JWT_SECRET in environment");
+}
 
 const app = express();
 
-// Middlewares
-app.use(cors());
+// Trust single proxy hop (e.g., Vercel / Render) for accurate rate-limit IPs
+app.set("trust proxy", 1);
+
+const configuredOrigins = (process.env.FRONTEND_URL || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+
+const allowedOrigins =
+    configuredOrigins.length > 0
+        ? configuredOrigins
+        : ["http://localhost:5173"];
+
+app.use(
+    cors({
+        origin(origin, callback) {
+            if (!origin) {
+                return callback(null, true);
+            }
+
+            const normalized = origin.replace(/\/$/, "");
+            if (allowedOrigins.includes(normalized)) {
+                return callback(null, true);
+            }
+
+            const err = new Error("Not allowed by CORS");
+            err.status = 403;
+            return callback(err);
+        },
+        methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allowedHeaders: ["Content-Type", "Authorization"]
+    })
+);
+
 app.use(express.json());
 
-app.use((req, res, next) => {
-    console.log("INCOMING REQUEST:", req.method, req.url);
-    next();
-});
-
-// Root Route
 app.get("/", (req, res) => {
     res.json({
         success: true,
-        message: "Roxiler FSDI API is running 🚀"
+        message: "StorePulse API is running"
     });
 });
 
-// Test Route
 app.get("/api/test", (req, res) => {
-    res.send("TEST ROUTE WORKING");
+    res.json({
+        success: true,
+        message: "StorePulse test route working"
+    });
 });
 
-// JWT Protected Route
 app.get("/api/protected", verifyToken, (req, res) => {
     res.json({
         success: true,
@@ -43,7 +74,6 @@ app.get("/api/protected", verifyToken, (req, res) => {
     });
 });
 
-// Admin Only Route
 app.get(
     "/api/admin-test",
     verifyToken,
@@ -56,16 +86,34 @@ app.get(
     }
 );
 
-// Authentication Routes
-app.use("/api/auth", (req, res, next) => {
-    console.log("AUTH ROUTER HIT:", req.method, req.originalUrl);
-    next();
-}, authRoutes);
+app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/stores", storeRoutes);
-const ratingRoutes = require("./routes/rating.routes");
 app.use("/api/ratings", ratingRoutes);
 
-console.log("APP EXPORTING SUCCESSFULLY");
+app.use((req, res) => {
+    res.status(404).json({
+        success: false,
+        message: "Route not found"
+    });
+});
+
+app.use((err, req, res, next) => {
+    if (res.headersSent) {
+        return next(err);
+    }
+
+    const statusCode =
+        err.status >= 400 && err.status < 600 ? err.status : 500;
+
+    if (statusCode === 500) {
+        console.error("Unhandled API error:", err.message);
+    }
+
+    return res.status(statusCode).json({
+        success: false,
+        message: statusCode === 500 ? "Server error" : err.message
+    });
+});
 
 module.exports = app;

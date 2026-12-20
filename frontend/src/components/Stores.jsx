@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
 import API from "../services/api";
-import { sortRows } from "../utils/sortRows";
 import "./Stores.css";
+
+const PAGE_SIZE = 10;
 
 function Stores() {
   const [stores, setStores] = useState([]);
+  const [totalStores, setTotalStores] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [owners, setOwners] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [sort, setSort] = useState({ key: "name", direction: "asc" });
-  const token = localStorage.getItem("token");
 
   const [form, setForm] = useState({
     name: "",
@@ -22,47 +27,74 @@ function Stores() {
     owner_id: "",
   });
 
-  const fetchData = async () => {
-    try {
-      const config = {
-        headers: { Authorization: `Bearer ${token}` },
-      };
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debouncedSearch) return;
 
-      const [storeResponse, userResponse] = await Promise.all([
-        API.get("/stores", config),
-        API.get("/users", config),
-      ]);
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
 
-      setError("");
-      setStores(storeResponse.data.stores || storeResponse.data);
-      const users = userResponse.data.users || userResponse.data;
-      setOwners(users.filter((user) => user.role === "STORE_OWNER"));
-    } catch (error) {
-      console.error("Failed to fetch data:", error);
-      setError(
-        error.response?.data?.message || "Failed to load stores."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
     let active = true;
 
-    Promise.all([API.get("/stores"), API.get("/users")])
-      .then(([storeResponse, userResponse]) => {
+    API.get("/users", {
+      params: {
+        role: "STORE_OWNER",
+        limit: 100,
+        sortBy: "name",
+        sortOrder: "asc",
+      },
+    })
+      .then((userResponse) => {
         if (active) {
-          setStores(storeResponse.data.stores || storeResponse.data);
-          const users = userResponse.data.users || userResponse.data;
-          setOwners(users.filter((user) => user.role === "STORE_OWNER"));
-          setError("");
+          setOwners(userResponse.data.users || []);
         }
       })
-      .catch((error) => {
+      .catch((err) => {
         if (active) {
           setError(
-            error.response?.data?.message || "Failed to load stores."
+            err.response?.data?.message || "Failed to load store owners."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    API.get("/stores", {
+      params: {
+        search: debouncedSearch || undefined,
+        sortBy: sort.key,
+        sortOrder: sort.direction,
+        page,
+        limit: PAGE_SIZE,
+      },
+    })
+      .then((storeResponse) => {
+        if (!active) return;
+
+        const rows = storeResponse.data.stores || [];
+        const pagination = storeResponse.data.pagination;
+
+        setStores(rows);
+        setTotalStores(pagination?.total ?? rows.length);
+        setTotalPages(Math.max(1, pagination?.totalPages ?? 1));
+        setError("");
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.message || "Failed to load stores."
           );
         }
       })
@@ -75,7 +107,7 @@ function Stores() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [debouncedSearch, sort.key, sort.direction, page, refreshKey]);
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -88,37 +120,24 @@ function Stores() {
     setError("");
 
     try {
-      await API.post(
-        "/stores",
-        {
-          ...form,
-          owner_id: Number(form.owner_id),
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      await API.post("/stores", {
+        ...form,
+        owner_id: Number(form.owner_id),
+      });
 
       setMessage("Store created successfully!");
       setForm({ name: "", email: "", address: "", owner_id: "" });
       setShowForm(false);
-      await fetchData();
-    } catch (error) {
+      setPage(1);
+      setRefreshKey((current) => current + 1);
+    } catch (err) {
       setError(
-        error.response?.data?.message || "Failed to create store."
+        err.response?.data?.message || "Failed to create store."
       );
     } finally {
       setSaving(false);
     }
   };
-
-  const filteredStores = stores.filter(
-    (store) =>
-      store.name?.toLowerCase().includes(search.toLowerCase()) ||
-      store.address?.toLowerCase().includes(search.toLowerCase()) ||
-      store.email?.toLowerCase().includes(search.toLowerCase())
-  );
-  const sortedStores = sortRows(filteredStores, sort.key, sort.direction);
 
   const handleSort = (key) => {
     setSort((current) => ({
@@ -126,6 +145,7 @@ function Stores() {
       direction:
         current.key === key && current.direction === "asc" ? "desc" : "asc",
     }));
+    setPage(1);
   };
 
   const sortIndicator = (key) =>
@@ -141,10 +161,11 @@ function Stores() {
 
         <div className="stores-actions">
           <div className="stores-count">
-            {stores.length} Total Stores
+            {totalStores} Total Stores
           </div>
 
           <button
+            type="button"
             className="add-store-button"
             onClick={() => {
               setShowForm(!showForm);
@@ -222,73 +243,97 @@ function Stores() {
       <div className="stores-toolbar">
         <input
           type="text"
-          aria-label="Search stores by name, email, or address"
-          placeholder="Search by store name, email or address..."
+          aria-label="Search stores by name, email, address, or owner"
+          placeholder="Search by store name, email, address or owner..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
-      <div className="stores-table-card">
-        {loading ? (
+      <div className="stores-table-card" aria-busy={loading}>
+        {loading && stores.length === 0 ? (
           <p className="stores-message" role="status">Loading stores...</p>
         ) : (
-          <table className="stores-table">
-            <thead>
-              <tr>
-                {[
-                  ["name", "Store Name"],
-                  ["email", "Email"],
-                  ["address", "Address"],
-                  ["owner_name", "Owner"],
-                  ["average_rating", "Rating"],
-                ].map(([key, label]) => (
-                  <th
-                    key={key}
-                    aria-sort={
-                      sort.key === key
-                        ? sort.direction === "asc"
-                          ? "ascending"
-                          : "descending"
-                        : "none"
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="table-sort-button"
-                      onClick={() => handleSort(key)}
+          <>
+            <table className="stores-table">
+              <thead>
+                <tr>
+                  {[
+                    ["name", "Store Name"],
+                    ["email", "Email"],
+                    ["address", "Address"],
+                    ["owner_name", "Owner"],
+                    ["average_rating", "Rating"],
+                  ].map(([key, label]) => (
+                    <th
+                      key={key}
+                      aria-sort={
+                        sort.key === key
+                          ? sort.direction === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
                     >
-                      {label}<span aria-hidden="true">{sortIndicator(key)}</span>
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
+                      <button
+                        type="button"
+                        className="table-sort-button"
+                        onClick={() => handleSort(key)}
+                      >
+                        {label}<span aria-hidden="true">{sortIndicator(key)}</span>
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
 
-            <tbody>
-              {sortedStores.length > 0 ? (
-                sortedStores.map((store) => (
-                  <tr key={store.id}>
-                    <td className="store-name">{store.name}</td>
-                    <td>{store.email || "—"}</td>
-                    <td>{store.address || "—"}</td>
-                    <td>{store.owner_name || "—"}</td>
-                    <td>
-                      <span className="store-rating">
-                        ★ {store.average_rating ?? store.avg_rating ?? "—"}
-                      </span>
+              <tbody>
+                {stores.length > 0 ? (
+                  stores.map((store) => (
+                    <tr key={store.id}>
+                      <td className="store-name">{store.name}</td>
+                      <td>{store.email || "—"}</td>
+                      <td>{store.address || "—"}</td>
+                      <td>{store.owner_name || "—"}</td>
+                      <td>
+                        <span className="store-rating">
+                          ★ {store.average_rating ?? store.avg_rating ?? "—"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="5" className="stores-message">
+                      No stores found.
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="5" className="stores-message">
-                    No stores found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                )}
+              </tbody>
+            </table>
+
+            {totalPages > 1 && (
+              <div className="pagination-bar" role="navigation" aria-label="Stores pagination">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Previous
+                </button>
+                <span>Page {page} of {totalPages}</span>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

@@ -1,13 +1,19 @@
 import { useEffect, useState } from "react";
 import API from "../services/api";
-import { sortRows } from "../utils/sortRows";
 import "./Users.css";
+
+const PAGE_SIZE = 10;
 
 function Users() {
   const [users, setUsers] = useState([]);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [role, setRole] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -26,33 +32,46 @@ function Users() {
     role: "USER",
   });
 
-  const fetchUsers = async () => {
-    try {
-      const response = await API.get("/users");
-      setError("");
-      setUsers(response.data.users || response.data);
-    } catch (error) {
-      setError(
-        error.response?.data?.message || "Failed to load users."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debouncedSearch) return;
+
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+      setPage(1);
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
     let active = true;
 
-    API.get("/users")
+    API.get("/users", {
+      params: {
+        search: debouncedSearch || undefined,
+        role: role === "ALL" ? undefined : role,
+        sortBy: sort.key,
+        sortOrder: sort.direction,
+        page,
+        limit: PAGE_SIZE,
+      },
+    })
       .then((response) => {
-        if (active) {
-          setUsers(response.data.users || response.data);
-        }
+        if (!active) return;
+
+        const rows = response.data.users || [];
+        const pagination = response.data.pagination;
+
+        setUsers(rows);
+        setTotalUsers(pagination?.total ?? rows.length);
+        setTotalPages(Math.max(1, pagination?.totalPages ?? 1));
+        setError("");
       })
-      .catch((error) => {
+      .catch((err) => {
         if (active) {
           setError(
-            error.response?.data?.message || "Failed to load users."
+            err.response?.data?.message || "Failed to load users."
           );
         }
       })
@@ -65,7 +84,7 @@ function Users() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [debouncedSearch, role, sort.key, sort.direction, page, refreshKey]);
 
   const handleChange = (e) => {
     setForm({
@@ -94,8 +113,9 @@ function Users() {
         role: "USER",
       });
 
-      await fetchUsers();
       setShowForm(false);
+      setPage(1);
+      setRefreshKey((current) => current + 1);
     } catch (err) {
       setError(
         err.response?.data?.message || "Failed to create user"
@@ -105,24 +125,13 @@ function Users() {
     }
   };
 
-  const filteredUsers = users.filter((user) => {
-    const matchesSearch =
-      user.name?.toLowerCase().includes(search.toLowerCase()) ||
-      user.email?.toLowerCase().includes(search.toLowerCase()) ||
-      user.address?.toLowerCase().includes(search.toLowerCase());
-
-    const matchesRole = role === "ALL" || user.role === role;
-
-    return matchesSearch && matchesRole;
-  });
-  const sortedUsers = sortRows(filteredUsers, sort.key, sort.direction);
-
   const handleSort = (key) => {
     setSort((current) => ({
       key,
       direction:
         current.key === key && current.direction === "asc" ? "desc" : "asc",
     }));
+    setPage(1);
   };
 
   const openUserDetails = async (userId) => {
@@ -155,10 +164,11 @@ function Users() {
 
         <div className="users-header-actions">
           <div className="users-count">
-            {users.length} Total Users
+            {totalUsers} Total Users
           </div>
 
           <button
+            type="button"
             className="add-user-btn"
             onClick={() => {
               setShowForm(!showForm);
@@ -272,7 +282,13 @@ function Users() {
           onChange={(e) => setSearch(e.target.value)}
         />
 
-        <select value={role} onChange={(e) => setRole(e.target.value)}>
+        <select
+          value={role}
+          onChange={(e) => {
+            setRole(e.target.value);
+            setPage(1);
+          }}
+        >
           <option value="ALL">All Roles</option>
           <option value="ADMIN">Admin</option>
           <option value="USER">Normal User</option>
@@ -280,74 +296,98 @@ function Users() {
         </select>
       </div>
 
-      <div className="users-table-card">
-        {loading ? (
+      <div className="users-table-card" aria-busy={loading}>
+        {loading && users.length === 0 ? (
           <p className="users-message" role="status">Loading users...</p>
         ) : (
-          <table className="users-table">
-            <thead>
-              <tr>
-                {[
-                  ["name", "Name"],
-                  ["email", "Email"],
-                  ["address", "Address"],
-                  ["role", "Role"],
-                ].map(([key, label]) => (
-                  <th
-                    key={key}
-                    aria-sort={
-                      sort.key === key
-                        ? sort.direction === "asc"
-                          ? "ascending"
-                          : "descending"
-                        : "none"
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="table-sort-button"
-                      onClick={() => handleSort(key)}
+          <>
+            <table className="users-table">
+              <thead>
+                <tr>
+                  {[
+                    ["name", "Name"],
+                    ["email", "Email"],
+                    ["address", "Address"],
+                    ["role", "Role"],
+                  ].map(([key, label]) => (
+                    <th
+                      key={key}
+                      aria-sort={
+                        sort.key === key
+                          ? sort.direction === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
                     >
-                      {label}<span aria-hidden="true">{sortIndicator(key)}</span>
-                    </button>
-                  </th>
-                ))}
-                <th>Details</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {sortedUsers.length > 0 ? (
-                sortedUsers.map((user) => (
-                  <tr key={user.id}>
-                    <td className="user-name">{user.name}</td>
-                    <td>{user.email}</td>
-                    <td>{user.address || "—"}</td>
-                    <td>
-                      <span className={`role-badge ${user.role?.toLowerCase()}`}>
-                        {user.role?.replace("_", " ")}
-                      </span>
-                    </td>
-                    <td>
                       <button
                         type="button"
-                        className="user-details-button"
-                        onClick={() => openUserDetails(user.id)}
+                        className="table-sort-button"
+                        onClick={() => handleSort(key)}
                       >
-                        View details
+                        {label}<span aria-hidden="true">{sortIndicator(key)}</span>
                       </button>
+                    </th>
+                  ))}
+                  <th>Details</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {users.length > 0 ? (
+                  users.map((user) => (
+                    <tr key={user.id}>
+                      <td className="user-name">{user.name}</td>
+                      <td>{user.email}</td>
+                      <td>{user.address || "—"}</td>
+                      <td>
+                        <span className={`role-badge ${user.role?.toLowerCase()}`}>
+                          {user.role?.replace("_", " ")}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="user-details-button"
+                          onClick={() => openUserDetails(user.id)}
+                        >
+                          View details
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan="5" className="users-message">
+                      No users found.
                     </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="5" className="users-message">
-                    No users found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                )}
+              </tbody>
+            </table>
+
+            {totalPages > 1 && (
+              <div className="pagination-bar" role="navigation" aria-label="Users pagination">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Previous
+                </button>
+                <span>Page {page} of {totalPages}</span>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 

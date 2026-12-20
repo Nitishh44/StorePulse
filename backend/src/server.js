@@ -1,10 +1,9 @@
-console.log("SERVER FILE:", __filename);
+require("dotenv").config();
 
 const app = require("./app");
-require("dotenv").config();
 
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
+    console.log(`StorePulse API running on http://localhost:${PORT}`);
 });
