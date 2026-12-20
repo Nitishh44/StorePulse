@@ -1,4 +1,4 @@
-# Roxiler FSDI – Store Rating Platform
+# StorePulse – Store Rating Platform
 
 A full-stack store rating application with role-based access for System Administrators, Normal Users, and Store Owners.
 
