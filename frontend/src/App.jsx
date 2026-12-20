@@ -36,7 +36,7 @@ function App() {
 
   const [user, setUser] = useState(
 
-    JSON.parse(localStorage.getItem("user") || "null")
+    () => { try { return JSON.parse(localStorage.getItem("user") || "null"); } catch { return null; } }
 
   );
 
@@ -185,7 +185,7 @@ function App() {
 
     }
 
-    if (address.trim().length > 400) {
+    if (!address.trim()) { setError("Address is required."); return; } if (address.trim().length > 400) {
 
       setError("Address cannot exceed 400 characters.");
 
@@ -265,11 +265,7 @@ function App() {
 
     setIsSignup(false);
 
-    setActivePage("Overview");
-
-    setEmail("");
-
-    setPassword("");
+    setActivePage("Overview"); setEmail(""); setPassword(""); setError(""); setSignupMessage(""); setPasswordMessage(""); setPasswordError(""); setCurrentPassword(""); setNewPassword(""); setConfirmPassword("");
 
   };
 
@@ -363,11 +359,11 @@ function App() {
 
           <div className="sidebar-brand">
 
-            <div className="brand-icon">R</div>
+            <div className="brand-icon">S</div>
 
             <div>
 
-              <h2>Roxiler</h2>
+              <h2>StorePulse</h2>
 
               <span>STORE PLATFORM</span>
 
@@ -509,7 +505,7 @@ function App() {
 
                   <div>
 
-                    <h2>Welcome back, {user.name.split(" ")[0]}! 👋</h2>
+                    <h2>Welcome back, {(user.name?.split(" ")[0] || "there")}! 👋</h2>
 
                     <p>
 
@@ -523,7 +519,7 @@ function App() {
 
                 </div>
 
-                <div className="stats-grid">
+                {error && <p className="error-message" role="alert">{error}</p>} <div className="stats-grid">
 
                   <div className="stat-card">
 
@@ -816,11 +812,11 @@ function App() {
 
           <header className="welcome-nav">
 
-            <a className="welcome-brand" href="#home" aria-label="Roxiler home">
+            <a className="welcome-brand" href="#home" aria-label="StorePulse home">
 
-              <span className="welcome-brand-icon">R</span>
+              <span className="welcome-brand-icon">S</span>
 
-              <span>roxiler<span className="brand-period">.</span></span>
+              <span>storepulse<span className="brand-period">.</span></span>
 
             </a>
 
@@ -936,8 +932,8 @@ function App() {
 
                   <div className="preview-brand">
 
-                    <span className="preview-brand-icon">R</span>
-                    <span>roxiler</span>
+                    <span className="preview-brand-icon">S</span>
+                    <span>storepulse</span>
 
                   </div>
 
@@ -1037,7 +1033,7 @@ function App() {
             <div className="cta-decoration cta-decoration-two" aria-hidden="true">✦</div>
             <span className="cta-eyebrow">A BETTER WAY TO SHOP LOCAL</span>
             <h2>Make your next local<br /><em>favorite a little closer.</em></h2>
-            <p>Join Roxiler to discover trusted stores and share the experiences that help your community thrive.</p>
+            <p>Join StorePulse to discover trusted stores and share the experiences that help your community thrive.</p>
             <div className="cta-actions">
               <button
                 className="cta-primary-button"
@@ -1067,9 +1063,9 @@ function App() {
           </section>
 
           <footer className="welcome-footer">
-            <a className="welcome-brand footer-brand" href="#home"><span className="welcome-brand-icon">R</span><span>roxiler<span className="brand-period">.</span></span></a>
+            <a className="welcome-brand footer-brand" href="#home"><span className="welcome-brand-icon">S</span><span>storepulse<span className="brand-period">.</span></span></a>
             <span>Discover better. Support local.</span>
-            <span>© 2026 Roxiler</span>
+            <span>© 2026 StorePulse</span>
           </footer>
 
         </main>
@@ -1090,9 +1086,9 @@ function App() {
           <span aria-hidden="true">←</span> Back to home
         </button>
 
-        <div className="login-brand-icon">R</div>
+        <div className="login-brand-icon">S</div>
 
-        <h1>Roxiler</h1>
+        <h1>StorePulse</h1>
 
         <p className="subtitle">STORE RATING PLATFORM</p>
 
@@ -1102,7 +1098,7 @@ function App() {
 
           {isSignup
 
-            ? "Join Roxiler and start rating your favorite stores."
+            ? "Join StorePulse and start rating your favorite stores."
 
             : "Sign in to access your account and manage your workspace."}
 
@@ -1242,7 +1238,7 @@ function App() {
 
               ? "Already have an account?"
 
-              : "New to Roxiler?"}{" "}
+              : "New to StorePulse?"}{" "}
 
             <button
 
@@ -1272,7 +1268,7 @@ function App() {
 
         <p className="footer">
 
-          Secure access to your Roxiler account
+          Secure access to your StorePulse account
 
         </p>
 

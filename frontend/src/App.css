@@ -739,7 +739,7 @@ form button:disabled {
     font-size: 30px;
   }
 }
-/* ===== ROXILER PREMIUM DASHBOARD ===== */
+/* ===== STOREPULSE PREMIUM DASHBOARD ===== */
 
 :root {
   --primary: #2f684b;
@@ -872,7 +872,7 @@ button:focus-visible {
   }
 }
 
-/* ===== ROXILER AUTH UI POLISH ===== */
+/* ===== STOREPULSE AUTH UI POLISH ===== */
 
 .login-card {
   width: min(100% - 32px, 480px);

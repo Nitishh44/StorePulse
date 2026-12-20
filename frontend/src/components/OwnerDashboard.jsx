@@ -3,45 +3,59 @@ import API from "../services/api";
 import { sortRows } from "../utils/sortRows";
 import "./OwnerDashboard.css";
 
+const DEFAULT_SORT = { key: "created_at", direction: "desc" };
+
 function OwnerDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [sort, setSort] = useState({ key: "created_at", direction: "desc" });
+  const [sortByStore, setSortByStore] = useState({});
 
-  const handleSort = (key) => {
-    setSort((current) => ({
-      key,
-      direction:
-        current.key === key && current.direction === "asc" ? "desc" : "asc",
-    }));
+  const getStoreSort = (storeId) => sortByStore[storeId] || DEFAULT_SORT;
+
+  const handleSort = (storeId, key) => {
+    setSortByStore((previous) => {
+      const current = previous[storeId] || DEFAULT_SORT;
+      return {
+        ...previous,
+        [storeId]: {
+          key,
+          direction:
+            current.key === key && current.direction === "asc" ? "desc" : "asc",
+        },
+      };
+    });
   };
 
-  const sortIndicator = (key) =>
-    sort.key === key ? (sort.direction === "asc" ? "↑" : "↓") : "↕";
+  const sortIndicator = (storeSort, key) =>
+    storeSort.key === key ? (storeSort.direction === "asc" ? "↑" : "↓") : "↕";
 
   useEffect(() => {
-    const fetchDashboard = async () => {
-      try {
-        const token = localStorage.getItem("token");
+    let active = true;
 
-        const response = await API.get("/stores/owner/dashboard", {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+    API.get("/stores/owner/dashboard")
+      .then((response) => {
+        if (active) {
+          setData(response.data);
+          setError("");
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.message || "Failed to load dashboard"
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
 
-        setData(response.data);
-      } catch (err) {
-        setError(
-          err.response?.data?.message || "Failed to load dashboard"
-        );
-      } finally {
-        setLoading(false);
-      }
+    return () => {
+      active = false;
     };
-
-    fetchDashboard();
   }, []);
 
   if (loading) {
@@ -56,7 +70,6 @@ function OwnerDashboard() {
     return <div className="content-panel">No dashboard data found.</div>;
   }
 
-  // Supports both old and new backend response formats
   const stores =
     data.stores ||
     (data.store
@@ -85,11 +98,16 @@ function OwnerDashboard() {
 
       {stores.map((store) => {
         const storeRaters = data.store
-        ? raters
-             : raters.filter(
-         (rater) => Number(rater.storeId) === Number(store.id)
+          ? raters
+          : raters.filter(
+              (rater) => Number(rater.storeId) === Number(store.id)
+            );
+        const storeSort = getStoreSort(store.id);
+        const sortedRaters = sortRows(
+          storeRaters,
+          storeSort.key,
+          storeSort.direction
         );
-        const sortedRaters = sortRows(storeRaters, sort.key, sort.direction);
 
         return (
           <div className="owner-store-section" key={store.id}>
@@ -131,8 +149,8 @@ function OwnerDashboard() {
                           <th
                             key={key}
                             aria-sort={
-                              sort.key === key
-                                ? sort.direction === "asc"
+                              storeSort.key === key
+                                ? storeSort.direction === "asc"
                                   ? "ascending"
                                   : "descending"
                                 : "none"
@@ -141,9 +159,12 @@ function OwnerDashboard() {
                             <button
                               type="button"
                               className="table-sort-button"
-                              onClick={() => handleSort(key)}
+                              onClick={() => handleSort(store.id, key)}
                             >
-                              {label}<span aria-hidden="true">{sortIndicator(key)}</span>
+                              {label}
+                              <span aria-hidden="true">
+                                {sortIndicator(storeSort, key)}
+                              </span>
                             </button>
                           </th>
                         ))}
@@ -152,7 +173,7 @@ function OwnerDashboard() {
 
                     <tbody>
                       {sortedRaters.map((rater, index) => (
-                        <tr key={`${store.id}-${index}`}>
+                        <tr key={`${store.id}-${rater.email || index}`}>
                           <td>{rater.name}</td>
                           <td>{rater.email}</td>
                           <td>⭐ {rater.rating}/5</td>
