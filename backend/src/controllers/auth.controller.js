@@ -37,10 +37,10 @@ const signup = async (req, res) => {
             });
         }
 
-        if (cleanName.length < 20 || cleanName.length > 60) {
+        if (cleanName.length < 2 || cleanName.length > 60) {
             return res.status(400).json({
                 success: false,
-                message: "Name must be between 20 and 60 characters"
+                message: "Name must be between 2 and 60 characters"
             });
         }
 
