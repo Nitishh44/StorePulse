@@ -177,9 +177,9 @@ function App() {
 
     setSignupMessage("");
 
-    if (name.trim().length < 20 || name.trim().length > 60) {
+    if (name.trim().length < 2 || name.trim().length > 60) {
 
-      setError("Name must be between 20 and 60 characters.");
+      setError("Name must be between 2 and 60 characters.");
 
       return;
 
@@ -1122,7 +1122,7 @@ function App() {
 
                 onChange={(e) => setName(e.target.value)}
 
-                minLength={20}
+                minLength={2}
 
                 maxLength={60}
 
